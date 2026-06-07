@@ -823,7 +823,8 @@ impl Backend {
     /// 2. `autoload_constant_index` — lazily parses the defining file.
     /// 3. `autoload_file_paths` — last-resort lazy parse of known
     ///    autoload files for constants the byte-level scanner missed.
-    /// 4. `stub_constant_index` — built-in PHP constants from stubs.
+    /// 4. External stub constants from `[stubs] paths`.
+    /// 5. `stub_constant_index` — built-in PHP constants from stubs.
     ///    Lazily parses the stub file via `update_ast` (which populates
     ///    `global_defines`), then re-checks.
     ///
@@ -882,7 +883,33 @@ impl Backend {
             }
         }
 
-        // Phase 4: built-in PHP constants from embedded stubs.
+        // Phase 4: external stub constants from `[stubs] paths`.
+        // Same lazy-parse pattern as the embedded stub phase.
+        {
+            let ext_idx = self.external_stub_constant_index.read();
+            if let Some(file_path) = ext_idx.get(name) {
+                let file_path = file_path.clone();
+                drop(ext_idx);
+
+                if let Ok(content) = std::fs::read_to_string(&file_path) {
+                    let uri = crate::util::path_to_uri(&file_path);
+                    self.update_ast(&uri, &content);
+                    let lookup = self
+                        .global_defines
+                        .read()
+                        .get(name)
+                        .map(|info| info.value.clone());
+                    if lookup.is_some() {
+                        return lookup;
+                    }
+                    // File was parsed but constant not found in global_defines —
+                    // it exists in the external index, so report with unknown value.
+                    return Some(None);
+                }
+            }
+        }
+
+        // Phase 5: built-in PHP constants from embedded stubs.
         // Parse the stub via update_ast (which populates global_defines),
         // then re-check.  This is the same lazy-parse pattern as Phases
         // 2 and 3 — no special raw-source scanning needed.

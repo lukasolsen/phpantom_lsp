@@ -126,6 +126,7 @@ pub mod diagnostics;
 pub mod docblock;
 mod document_links;
 mod document_symbols;
+pub mod external_stubs;
 pub mod fix;
 mod folding;
 mod formatting;
@@ -437,6 +438,25 @@ pub struct Backend {
     /// remove stubs that do not exist in the target PHP version.
     /// Can be consulted when resolving standalone constant references.
     pub(crate) stub_constant_index: RwLock<HashMap<&'static str, &'static str>>,
+    /// External stub class index: FQN → file path on disk.
+    ///
+    /// Populated by scanning directories listed in `[stubs] paths` in
+    /// `.phpantom.toml`.  Used by `find_or_load_class` as a resolution
+    /// source before the embedded stubs (Phase 2.5).  Files are parsed
+    /// lazily on first access via `parse_and_cache_file`.
+    pub(crate) external_stub_class_index: RwLock<HashMap<String, PathBuf>>,
+    /// External stub function index: function FQN → file path on disk.
+    ///
+    /// Populated alongside `external_stub_class_index`.  Used by
+    /// `find_or_load_function` as a resolution source before the
+    /// embedded stubs.  Files are parsed lazily on first access.
+    pub(crate) external_stub_function_index: RwLock<HashMap<String, PathBuf>>,
+    /// External stub constant index: constant name → file path on disk.
+    ///
+    /// Populated alongside `external_stub_class_index`.  Used for
+    /// constant resolution before the embedded stubs.  Files are
+    /// parsed lazily on first access.
+    pub(crate) external_stub_constant_index: RwLock<HashMap<String, PathBuf>>,
     /// The target PHP version used for version-aware stub filtering.
     ///
     /// Detected from `composer.json` (`require.php`) during server
@@ -770,6 +790,9 @@ impl Backend {
             stub_index: RwLock::new(stubs::build_stub_class_index()),
             stub_function_index: RwLock::new(stubs::build_stub_function_index()),
             stub_constant_index: RwLock::new(stubs::build_stub_constant_index()),
+            external_stub_class_index: RwLock::new(HashMap::new()),
+            external_stub_function_index: RwLock::new(HashMap::new()),
+            external_stub_constant_index: RwLock::new(HashMap::new()),
             resolved_class_cache: virtual_members::new_resolved_class_cache(),
             member_completion_cache: Arc::new(Mutex::new(HashMap::new())),
             method_store: Arc::new(RwLock::new(HashMap::new())),
@@ -852,6 +875,9 @@ impl Backend {
             stub_index: RwLock::new(HashMap::new()),
             stub_function_index: RwLock::new(HashMap::new()),
             stub_constant_index: RwLock::new(HashMap::new()),
+            external_stub_class_index: RwLock::new(HashMap::new()),
+            external_stub_function_index: RwLock::new(HashMap::new()),
+            external_stub_constant_index: RwLock::new(HashMap::new()),
             resolved_class_cache: virtual_members::new_resolved_class_cache(),
             member_completion_cache: Arc::new(Mutex::new(HashMap::new())),
             method_store: Arc::new(RwLock::new(HashMap::new())),
@@ -1351,6 +1377,9 @@ impl Backend {
             gti_index: Arc::clone(&self.gti_index),
             stub_function_index: RwLock::new(self.stub_function_index.read().clone()),
             stub_constant_index: RwLock::new(self.stub_constant_index.read().clone()),
+            external_stub_class_index: RwLock::new(self.external_stub_class_index.read().clone()),
+            external_stub_function_index: RwLock::new(self.external_stub_function_index.read().clone()),
+            external_stub_constant_index: RwLock::new(self.external_stub_constant_index.read().clone()),
             php_version: Mutex::new(self.php_version()),
             vendor_uri_prefixes: Mutex::new(self.vendor_uri_prefixes.lock().clone()),
             vendor_dir_paths: Mutex::new(self.vendor_dir_paths.lock().clone()),

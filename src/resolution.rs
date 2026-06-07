@@ -147,6 +147,26 @@ impl Backend {
             }
         }
 
+        // ── Phase 2.5: Try external stubs ──
+        // External stubs come from directories listed in `[stubs] paths`
+        // in `.phpantom.toml`.  The external stub class index maps FQN
+        // → file path.  We parse the file on first access and cache
+        // results in uri_classes_index under a `phpantom-ext-stub://` URI.
+        {
+            let ext_idx = self.external_stub_class_index.read();
+            let ext_path = if expected_ns.is_some() {
+                ext_idx.get(class_name).cloned()
+            } else {
+                ext_idx.get(last_segment).cloned()
+            };
+            if let Some(file_path) = ext_path
+                && let Some(classes) = self.parse_and_cache_file(&file_path)
+                && let Some(cls) = classes.iter().find(|c| c.name == last_segment)
+            {
+                return Some(Arc::clone(cls));
+            }
+        }
+
         // ── Phase 3: Try embedded PHP stubs ──
         // Stubs are bundled in the binary for built-in classes/interfaces
         // (e.g. UnitEnum, BackedEnum, BcMath\Number).  Parse on first
@@ -610,6 +630,57 @@ impl Backend {
                         if let Some((_, info)) = fmap.get(name) {
                             return Some(info.clone());
                         }
+                    }
+                }
+            }
+        }
+
+        // ── Phase 1.8: Try external stubs ──
+        // External stubs come from directories listed in `[stubs] paths`
+        // in `.phpantom.toml`.  The external stub function index maps
+        // function FQN → file path.  We parse the file on first access,
+        // cache all discovered functions in global_functions, and return
+        // the one we need.
+        {
+            // Find the first candidate that exists in the external stub index.
+            let ext_path = {
+                let ext_idx = self.external_stub_function_index.read();
+                candidates
+                    .iter()
+                    .find_map(|&name| ext_idx.get(name).map(|p| (name.to_string(), p.clone())))
+            };
+            if let Some((name, file_path)) = ext_path
+                && let Ok(content) = std::fs::read_to_string(&file_path)
+            {
+                let functions = self.parse_functions(&content);
+
+                if !functions.is_empty() {
+                    let ext_uri = format!("phpantom-ext-stub-fn://{}", name);
+                    let mut result: Option<FunctionInfo> = None;
+
+                    {
+                        let mut fmap = self.global_functions.write();
+                        for func in &functions {
+                            let fqn = if let Some(ref ns) = func.namespace {
+                                format!("{}\\{}", ns, &func.name)
+                            } else {
+                                func.name.to_string()
+                            };
+
+                            if result.is_none() && (fqn == name || func.name == name) {
+                                result = Some(func.clone());
+                            }
+
+                            fmap.entry(fqn)
+                                .or_insert_with(|| (ext_uri.clone(), func.clone()));
+                        }
+                    }
+
+                    // Also cache any classes defined in the same stub file.
+                    self.parse_and_cache_file(&file_path);
+
+                    if result.is_some() {
+                        return result;
                     }
                 }
             }

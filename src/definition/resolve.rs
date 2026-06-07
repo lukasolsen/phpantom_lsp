@@ -516,6 +516,37 @@ impl Backend {
             lazy_result
         };
 
+        // ── Phase 1.8: Check external stub constant index ──
+        // Constants from `[stubs] paths` directories.  Same lazy-parse
+        // pattern as the autoload constant index.
+        let found = if found.is_some() {
+            found
+        } else {
+            let ext_idx = self.external_stub_constant_index.read();
+            let mut lazy_result = None;
+            for candidate in candidates {
+                if let Some(path) = ext_idx.get(candidate.as_str()) {
+                    let path = path.clone();
+                    drop(ext_idx);
+
+                    if let Ok(content) = std::fs::read_to_string(&path) {
+                        let uri = crate::util::path_to_uri(&path);
+                        self.update_ast(&uri, &content);
+
+                        let dmap = self.global_defines.read();
+                        for retry in candidates {
+                            if let Some(info) = dmap.get(retry.as_str()) {
+                                lazy_result = Some((info.file_uri.clone(), info.name_offset));
+                                break;
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+            lazy_result
+        };
+
         let (file_uri, name_offset) = found?;
 
         // Read the file content (try open files first, then disk).

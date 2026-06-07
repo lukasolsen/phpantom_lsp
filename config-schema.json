@@ -94,6 +94,20 @@
           "minimum": 0
         }
       }
+    },
+    "stubs": {
+      "type": "object",
+      "description": "Additional stub directories for type information. Paths are scanned recursively for .php files at init time. Symbols discovered in these stubs augment (and can override) the built-in phpstorm-stubs.",
+      "properties": {
+        "paths": {
+          "type": "array",
+          "description": "Directories to scan for external .php stub files. Each path is resolved relative to the workspace root unless absolute.",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      }
     }
   }
 }

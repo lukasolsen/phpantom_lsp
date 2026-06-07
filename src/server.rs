@@ -322,6 +322,41 @@ impl LanguageServer for Backend {
                 }
             }
 
+            // ── Scan external stubs from [stubs] paths ─────────────
+            // Directories listed in `.phpantom.toml` `[stubs] paths`
+            // are scanned for PHP stub files.  Symbol names are indexed
+            // eagerly (cheap byte-level scan) but individual files are
+            // parsed lazily on first access during resolution.
+            {
+                let stubs_paths = self.config().stubs.paths;
+                if !stubs_paths.is_empty() {
+                    let mut class_idx = self.external_stub_class_index.write();
+                    let mut func_idx = self.external_stub_function_index.write();
+                    let mut const_idx = self.external_stub_constant_index.write();
+                    crate::external_stubs::scan_external_stub_dirs(
+                        &stubs_paths,
+                        &root,
+                        &mut class_idx,
+                        &mut func_idx,
+                        &mut const_idx,
+                    );
+                    let class_count = class_idx.len();
+                    let func_count = func_idx.len();
+                    let const_count = const_idx.len();
+                    drop(class_idx);
+                    drop(func_idx);
+                    drop(const_idx);
+                    if class_count + func_count + const_count > 0 {
+                        tracing::info!(
+                            "PHPantom: external stubs indexed {} classes, {} functions, {} constants",
+                            class_count,
+                            func_count,
+                            const_count,
+                        );
+                    }
+                }
+            }
+
             if let Some(ref tok) = progress_token {
                 self.progress_report(tok, 90, Some("Warming Laravel completions".to_string()))
                     .await;

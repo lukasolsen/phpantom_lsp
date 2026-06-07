@@ -33,6 +33,8 @@ pub struct Config {
     pub phpcs: PhpcsConfig,
     /// Mago proxy settings.
     pub mago: MagoConfig,
+    /// External stub directories for type information.
+    pub stubs: StubsConfig,
 }
 
 /// `[php]` section — PHP version override.
@@ -292,6 +294,29 @@ impl PhpcsConfig {
     pub fn is_disabled(&self) -> bool {
         self.command.as_deref() == Some("")
     }
+}
+
+/// `[stubs]` section — additional stub directories for type information.
+///
+/// Paths listed here are scanned recursively for `.php` files at init
+/// time. Symbols discovered in these stubs augment (and can override)
+/// the built-in phpstorm-stubs.
+///
+/// ```toml
+/// [stubs]
+/// paths = [
+///     "./stubs",
+///     "/vendor/company/php-stubs",
+/// ]
+/// ```
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct StubsConfig {
+    /// Directories to scan for external `.php` stub files.
+    ///
+    /// Each path is resolved relative to the workspace root unless it
+    /// is absolute.  Empty by default (no external stubs).
+    pub paths: Vec<String>,
 }
 
 /// `[indexing]` section — controls how PHPantom discovers classes across
@@ -565,6 +590,7 @@ mod tests {
         assert_eq!(config.mago.lint_timeout_ms(), 30_000);
         assert_eq!(config.mago.analyze_timeout_ms(), 60_000);
         assert!(!config.mago.is_disabled());
+        assert!(config.stubs.paths.is_empty());
     }
 
     #[test]
@@ -581,6 +607,7 @@ mod tests {
         assert!(config.phpstan.command.is_none());
         assert!(config.phpcs.command.is_none());
         assert!(config.mago.command.is_none());
+        assert!(config.stubs.paths.is_empty());
     }
 
     #[test]
@@ -599,6 +626,7 @@ mod tests {
         assert!(config.phpstan.command.is_none());
         assert!(config.phpcs.command.is_none());
         assert!(config.mago.command.is_none());
+        assert!(config.stubs.paths.is_empty());
     }
 
     #[test]
@@ -786,6 +814,9 @@ timeout = 15000
 command = "/usr/local/bin/mago"
 lint-timeout = 15000
 analyze-timeout = 45000
+
+[stubs]
+paths = ["./stubs", "/opt/company/php-stubs"]
 "#,
         )
         .unwrap();
@@ -817,6 +848,7 @@ analyze-timeout = 45000
         assert_eq!(config.mago.lint_timeout_ms(), 15_000);
         assert_eq!(config.mago.analyze_timeout_ms(), 45_000);
         assert!(!config.mago.is_disabled());
+        assert_eq!(config.stubs.paths, vec!["./stubs", "/opt/company/php-stubs"]);
     }
 
     #[test]
@@ -879,6 +911,34 @@ analyze-timeout = 45000
         assert_eq!(IndexingStrategy::SelfScan.to_string(), "self");
         assert_eq!(IndexingStrategy::Full.to_string(), "full");
         assert_eq!(IndexingStrategy::None.to_string(), "none");
+    }
+
+    #[test]
+    fn parses_stubs_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CONFIG_FILE_NAME);
+        std::fs::write(
+            &path,
+            "[stubs]\npaths = [\"./stubs\", \"/opt/php-stubs\"]\n",
+        )
+        .unwrap();
+        let config = load_config(dir.path()).unwrap();
+        assert_eq!(config.stubs.paths, vec!["./stubs", "/opt/php-stubs"]);
+    }
+
+    #[test]
+    fn stubs_defaults_to_empty() {
+        let config = Config::default();
+        assert!(config.stubs.paths.is_empty());
+    }
+
+    #[test]
+    fn stubs_section_optional() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CONFIG_FILE_NAME);
+        std::fs::write(&path, "[php]\nversion = \"8.2\"\n").unwrap();
+        let config = load_config(dir.path()).unwrap();
+        assert!(config.stubs.paths.is_empty());
     }
 
     #[test]
